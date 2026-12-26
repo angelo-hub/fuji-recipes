@@ -59,6 +59,13 @@ export function evLabel(ev: number): string {
   return `${thirds > 0 ? '+' : '-'}${whole > 0 ? whole : ''}${whole > 0 && frac ? ' ' : ''}${frac}`
 }
 
+const DR_PRIORITY: Record<string, string> = {
+  off: 'Off',
+  weak: 'Weak',
+  strong: 'Strong',
+  auto: 'Auto',
+}
+
 export interface SettingLine {
   label: string
   value: string
@@ -106,7 +113,7 @@ export function describe(r: Recipe): SettingLine[] {
       value: from === to ? evLabel(from) : `${evLabel(from)} to ${evLabel(to)}`,
     })
   }
-  if (s?.dr_priority) lines.push({ label: 'D-Range Priority', value: LEVEL[s.dr_priority]! })
+  if (s?.dr_priority) lines.push({ label: 'D-Range Priority', value: DR_PRIORITY[s.dr_priority]! })
   return lines
 }
 
@@ -129,8 +136,11 @@ export function summary(r: Recipe): string {
 export function appImportLink(r: Recipe): string {
   const mono = isMono(r.film)
   const [red, blue] = r.wb_shift ?? [0, 0]
+  // The importer decodes entities once (decodeEntities in packages/recipes), so
+  // escaping & and < keeps a name from passing as HTML or another setting line.
+  const name = r.name.replace(/&/g, '&amp;').replace(/</g, '&lt;')
   const lines = [
-    `Name: ${r.name}`,
+    `Name: ${name}`,
     `Film Simulation: ${r.film}`,
     `Grain Effect: ${GRAIN[r.grain ?? 'off']}`,
   ]
@@ -147,6 +157,31 @@ export function appImportLink(r: Recipe): string {
   lines.push(`Sharpness: ${formatSigned(r.sharpness ?? 0)}`)
   lines.push(`High ISO NR: ${formatSigned(r.nr ?? 0)}`)
   lines.push(`Clarity: ${formatSigned(r.clarity ?? 0)}`)
+  // Shooting notes, as recipeLines in packages/recipes/src/share.ts writes them.
+  const s = r.shoot
+  if (s?.dr_priority !== undefined) lines.push(`D-Range Priority: ${DR_PRIORITY[s.dr_priority]}`)
+  if (s?.iso !== undefined) {
+    const { auto, min, max } = s.iso
+    lines.push(
+      `ISO: ${
+        !auto
+          ? `ISO ${min ?? max}`
+          : min !== undefined && max !== undefined
+            ? `Auto, ISO ${min} to ${max}`
+            : max !== undefined
+              ? `Auto, up to ISO ${max}`
+              : min !== undefined
+                ? `Auto, from ISO ${min}`
+                : 'Auto'
+      }`,
+    )
+  }
+  if (s?.ev !== undefined) {
+    const [from, to] = s.ev
+    lines.push(
+      `Exposure Compensation: ${from === to ? evLabel(from) : `${evLabel(from)} to ${evLabel(to)}`}`,
+    )
+  }
   return `fujirecipes://import?text=${encodeURIComponent(lines.join('\n'))}`
 }
 

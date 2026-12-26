@@ -63,8 +63,10 @@ import Base from '../layouts/Base.astro'
     </ul>
     <h2>Deleting</h2>
     <p>
-      Delete a shared recipe from the app and it is removed from the database, and its photos from
-      storage, right away. To report someone else's recipe, use the link on its page.
+      Delete a shared recipe from the app and it is removed from the database right away. Its photos
+      are deleted from storage at the same time; if storage is briefly unavailable, the server keeps
+      retrying every few minutes until they are gone. Copies already held by caches or browsers
+      expire within a day. To report someone else's recipe, use the link on its page.
     </p>
     <h2>Where it runs</h2>
     <p>The site and database are hosted on Railway. Photos are stored on Cloudflare R2.</p>

@@ -2,10 +2,10 @@
 
 Run headless (from the repo root), once per variant:
     B=/Applications/Blender.app/Contents/MacOS/Blender
-    $B -b --python enclosure/generate.py -- soldered
-    $B -b --python enclosure/generate.py -- adapter
+    $B -b --python hardware/enclosure/generate.py -- soldered
+    $B -b --python hardware/enclosure/generate.py -- adapter
 
-Writes enclosure/enclosure_<variant>.blend and enclosure/stl/<variant>/*.stl.
+Writes hardware/enclosure/enclosure_<variant>.blend and hardware/enclosure/stl/<variant>/*.stl.
 All units are millimetres (1 Blender unit = 1 mm).
 
 Variants (the camera needs the ESP32 to be USB host)

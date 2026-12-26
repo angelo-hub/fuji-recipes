@@ -30,6 +30,7 @@ static uint8_t s_addr_type;
 static uint16_t s_tx_handle;
 static volatile uint16_t s_conn = BLE_HS_CONN_HANDLE_NONE;
 static volatile bool s_subscribed;
+static volatile uint32_t s_gen; // bumped on every disconnect
 
 static char *s_rx;      // line being received
 static size_t s_rx_len;
@@ -40,6 +41,8 @@ static SemaphoreHandle_t s_tx_lock;
 static void advertise(void);
 
 bool ble_connected(void) { return s_conn != BLE_HS_CONN_HANDLE_NONE && s_subscribed; }
+
+uint32_t ble_generation(void) { return s_gen; }
 
 // ---------------------------------------------------------------- receive
 
@@ -121,6 +124,7 @@ esp_err_t ble_send_line(const char *line)
     size_t chunk = mtu > 3 ? mtu - 3 : 20;
     size_t len = strlen(line);
     esp_err_t result = ESP_OK;
+    bool sent = false;
     // The line, then its newline, in MTU-sized notifications.
     for (size_t off = 0; off <= len && result == ESP_OK;) {
         size_t n = len + 1 - off < chunk ? len + 1 - off : chunk;
@@ -135,7 +139,10 @@ esp_err_t ble_send_line(const char *line)
             }
             struct os_mbuf *om = ble_hs_mbuf_from_flat(buf, n);
             int rc = om ? ble_gatts_notify_custom(conn, s_tx_handle, om) : BLE_HS_ENOMEM;
-            if (rc == 0) break;
+            if (rc == 0) {
+                sent = true;
+                break;
+            }
             // Out of buffers: the controller has not sent the last ones yet.
             if (++tries > 50) {
                 ESP_LOGW(TAG, "notify failed: %d", rc);
@@ -146,6 +153,9 @@ esp_err_t ble_send_line(const char *line)
         }
         off += n;
     }
+    // Part of the line went out without its newline: the next line would be glued
+    // to it and both lost. Drop the connection so the phone reconnects clean.
+    if (result == ESP_FAIL && sent) ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
     xSemaphoreGive(s_tx_lock);
     return result;
 }
@@ -169,6 +179,7 @@ static int gap_event(struct ble_gap_event *ev, void *arg)
         ESP_LOGI(TAG, "phone disconnected (reason %d)", ev->disconnect.reason);
         s_conn = BLE_HS_CONN_HANDLE_NONE;
         s_subscribed = false;
+        s_gen++;
         advertise();
         break;
     case BLE_GAP_EVENT_SUBSCRIBE:

@@ -27,6 +27,7 @@ static const char *TAG = "link";
 #define OTA_CHUNK 8192
 
 static int s_progress_id; // request id of the slot write in progress
+static uint32_t s_ota_gen; // Bluetooth connection the update in progress started on
 
 // ---------------------------------------------------------------- camera status
 
@@ -51,10 +52,12 @@ static void camera_status(camera_t *c)
         snprintf(c->error, sizeof(c->error), "%s", ptp_error());
         break;
     case CAM_READY:
-        // The USB mode only needs checking once per connection.
+        // The USB mode only needs checking once per connection, but a read that
+        // failed (rather than one that found the wrong mode) is tried again.
         if (ptp_generation() != s_cam_gen) {
-            s_cam_gen = ptp_generation();
-            s_mode_ok = fuji_mode_ok(NULL);
+            uint16_t mode = UINT16_MAX; // fuji_mode_ok only sets it when the read worked
+            s_mode_ok = fuji_mode_ok(&mode);
+            if (s_mode_ok || mode != UINT16_MAX) s_cam_gen = ptp_generation();
         }
         c->state = s_mode_ok ? "ready" : "wrong-mode";
         snprintf(c->model, sizeof(c->model), "%s", ptp_model());
@@ -197,11 +200,13 @@ static int slot_of(const cJSON *req)
     return cJSON_IsNumber(s) && s->valueint >= 1 && s->valueint <= NUM_SLOTS ? s->valueint : 0;
 }
 
+// recipe NULL = undo: write the slot's backup back.
 static void write_and_reply(int id, int slot, const fuji_recipe_t *recipe)
 {
     char err[48] = "";
     s_progress_id = id;
-    esp_err_t e = fuji_write_slot(slot, recipe, progress, err, sizeof(err));
+    esp_err_t e = recipe ? fuji_write_slot(slot, recipe, progress, err, sizeof(err))
+                         : fuji_undo_slot(slot, progress, err, sizeof(err));
     if (e != ESP_OK) {
         ESP_LOGW(TAG, "C%d write failed: %s", slot, err);
         reply_error(id, err[0] ? err : "write failed");
@@ -235,7 +240,7 @@ static void op_slot_undo(int id, const cJSON *req)
     if (!slot) reply_error(id, "slot must be 1, 2 or 3");
     else if (!fuji_backup_get(slot, &backup)) reply_error(id, "nothing to undo for this slot");
     else if (why) reply_error(id, why);
-    else write_and_reply(id, slot, &backup);
+    else write_and_reply(id, slot, NULL);
 }
 
 // ---------------------------------------------------------------- firmware update
@@ -253,6 +258,7 @@ static void op_ota_begin(int id, const cJSON *req)
         reply_error(id, err);
         return;
     }
+    s_ota_gen = ble_generation();
     cJSON *r = reply_ok(id);
     cJSON_AddNumberToObject(r, "chunk", OTA_CHUNK);
     send_json(r);
@@ -342,7 +348,8 @@ static void link_task(void *arg)
         // Tell the phone when the camera comes or goes.
         bool connected = ble_connected();
         // A half-written image is useless: start over when the phone comes back.
-        if (!connected && ota_active()) ota_abort();
+        // The generation catches a drop and reconnect between two of these checks.
+        if (ota_active() && (!connected || ble_generation() != s_ota_gen)) ota_abort();
         camera_t c;
         camera_status(&c);
         bool changed = strcmp(c.state, s_cam.state ? s_cam.state : "") || strcmp(c.model, s_cam.model);
@@ -357,11 +364,16 @@ static void link_task(void *arg)
     }
 }
 
-void link_start(void)
+esp_err_t link_start(void)
 {
-    if (ble_start() != ESP_OK) {
+    esp_err_t e = ble_start();
+    if (e != ESP_OK) {
         ESP_LOGE(TAG, "Bluetooth did not start; the phone app cannot connect");
-        return;
+        return e;
     }
-    xTaskCreate(link_task, "link", 8192, NULL, 4, NULL);
+    if (xTaskCreate(link_task, "link", 8192, NULL, 4, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "no memory for the link task");
+        return ESP_ERR_NO_MEM;
+    }
+    return ESP_OK;
 }

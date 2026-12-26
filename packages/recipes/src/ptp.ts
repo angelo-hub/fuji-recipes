@@ -61,11 +61,11 @@ export type PtpTransact = (
 ) => Promise<PtpReply>
 
 export class PtpError extends Error {
-  constructor(
-    message: string,
-    readonly code: number,
-  ) {
+  readonly code: number
+
+  constructor(message: string, code: number) {
     super(message)
+    this.code = code
     this.name = 'PtpError'
   }
 }
@@ -376,13 +376,13 @@ export async function readRawSlot(transact: PtpTransact): Promise<RawSlot> {
  * read (per-slot errors included) and the read's own error, if there was one.
  */
 export class SlotSelectionError extends PtpError {
-  constructor(
-    message: string,
-    code: number,
-    readonly contents: SlotContent[],
-    readonly cause?: unknown,
-  ) {
+  readonly contents: SlotContent[]
+  override readonly cause?: unknown
+
+  constructor(message: string, code: number, contents: SlotContent[], cause?: unknown) {
     super(message, code)
+    this.contents = contents
+    this.cause = cause
     this.name = 'SlotSelectionError'
   }
 }

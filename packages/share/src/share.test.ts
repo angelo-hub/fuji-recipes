@@ -1,6 +1,14 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { describeSettings, publishRequestSchema, recipeSchema, summarizeSettings } from './index.ts'
+import { importRecipeText, ISO_STEPS as APP_ISO_STEPS } from '@fuji-sync/recipes'
+import {
+  appImportLink,
+  describeSettings,
+  ISO_STEPS,
+  publishRequestSchema,
+  recipeSchema,
+  summarizeSettings,
+} from './index.ts'
 
 const firmwareRecipes = JSON.parse(
   readFileSync(new URL('../../../firmware/data/recipes.json', import.meta.url), 'utf8'),
@@ -68,5 +76,49 @@ describe('format', () => {
     const r = recipeSchema.parse(firmwareRecipes.recipes[0])
     expect(summary(r)).toBe('Classic Chrome · Auto R+2 B-4 · DR400')
     expect(rows(r).find((l) => l.label === 'Highlight')?.value).toBe('-1')
+  })
+})
+
+describe('appImportLink', () => {
+  const textOf = (link: string) => decodeURIComponent(link.slice(link.indexOf('text=') + 5))
+
+  it("round-trips through the app's importer, shooting notes included", () => {
+    const r = recipeSchema.parse({
+      name: 'Night & <Day>',
+      film: 'Classic Chrome',
+      wb: 5200,
+      wb_shift: [2, -4],
+      dr: 400,
+      highlight: -1.5,
+      shoot: { iso: { auto: true, min: 320, max: 6400 }, ev: [-0.67, 0.33], dr_priority: 'auto' },
+    })
+    const { recipe } = importRecipeText(textOf(appImportLink(r)))
+    expect(recipe?.name).toBe('Night & <Day>')
+    expect(recipe?.film).toBe('Classic Chrome')
+    expect(recipe?.wb).toBe(5200)
+    expect(recipe?.shoot).toEqual(r.shoot)
+  })
+
+  it('keeps a name from adding settings', () => {
+    const r = recipeSchema.parse({ name: 'x&#10;Film Simulation: Velvia', film: 'Provia' })
+    const { recipe } = importRecipeText(textOf(appImportLink(r)))
+    expect(recipe?.film).toBe('Provia')
+    expect(
+      recipeSchema.safeParse({ name: 'x\nFilm Simulation: Velvia', film: 'Provia' }).success,
+    ).toBe(false)
+  })
+
+  it('validates shooting notes and Kelvin like the app', () => {
+    expect(ISO_STEPS).toEqual(APP_ISO_STEPS)
+    const base = { name: 'x', film: 'Provia' }
+    const ok = (extra: object) => recipeSchema.safeParse({ ...base, ...extra }).success
+    expect(ok({ wb: 2501 })).toBe(false)
+    expect(ok({ wb: 5210 })).toBe(true)
+    expect(ok({ shoot: { iso: { auto: false } } })).toBe(false)
+    expect(ok({ shoot: { iso: { auto: true, min: 65 } } })).toBe(false)
+    expect(ok({ shoot: { iso: { auto: true, min: 6400, max: 320 } } })).toBe(false)
+    expect(ok({ shoot: { ev: [0.1, 0.1] } })).toBe(false)
+    expect(ok({ shoot: { ev: [0.67, -0.33] } })).toBe(false)
+    expect(ok({ shoot: { iso: { auto: false, min: 400 }, ev: [-1.33, -1.33] } })).toBe(true)
   })
 })

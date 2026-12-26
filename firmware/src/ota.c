@@ -16,6 +16,12 @@ static mbedtls_sha256_context s_sha;
 static uint8_t s_want[32];
 static size_t s_size, s_received;
 static volatile bool s_active;
+// The start of the image, up to the end of its app description, gathered across
+// pieces in case the first is shorter than that.
+#define HEAD_LEN (sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t) + sizeof(esp_app_desc_t))
+static uint8_t s_head[HEAD_LEN];
+static size_t s_head_len;
+static bool s_checked; // the app description named this project
 
 bool ota_active(void) { return s_active; }
 size_t ota_received(void) { return s_received; }
@@ -67,16 +73,17 @@ esp_err_t ota_begin(size_t size, const char *sha256_hex, char *err, size_t errle
     mbedtls_sha256_starts(&s_sha, 0);
     s_size = size;
     s_received = 0;
+    s_head_len = 0;
+    s_checked = false;
     s_active = true;
     ESP_LOGI(TAG, "updating %s with %u bytes", s_part->label, (unsigned)size);
     return ESP_OK;
 }
 
-// The first piece holds the image's app description: refuse other projects.
-static bool image_is_ours(const uint8_t *data, size_t len, char *err, size_t errlen)
+// The image's app description, once its start is in: refuse other projects.
+static bool image_is_ours(const uint8_t *data, char *err, size_t errlen)
 {
     size_t at = sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t);
-    if (len < at + sizeof(esp_app_desc_t)) return true; // too short to tell; esp_ota_end checks the rest
     const esp_image_header_t *hdr = (const esp_image_header_t *)data;
     const esp_app_desc_t *desc = (const esp_app_desc_t *)(data + at);
     if (hdr->magic != ESP_IMAGE_HEADER_MAGIC || desc->magic_word != ESP_APP_DESC_MAGIC_WORD) {
@@ -106,9 +113,17 @@ esp_err_t ota_write(size_t offset, const uint8_t *data, size_t len, char *err, s
         ota_abort();
         return ESP_ERR_INVALID_SIZE;
     }
-    if (offset == 0 && !image_is_ours(data, len, err, errlen)) {
-        ota_abort();
-        return ESP_ERR_INVALID_ARG;
+    if (!s_checked) {
+        size_t n = len < HEAD_LEN - s_head_len ? len : HEAD_LEN - s_head_len;
+        memcpy(s_head + s_head_len, data, n);
+        s_head_len += n;
+        if (s_head_len == HEAD_LEN) {
+            if (!image_is_ours(s_head, err, errlen)) {
+                ota_abort();
+                return ESP_ERR_INVALID_ARG;
+            }
+            s_checked = true;
+        }
     }
     esp_err_t e = esp_ota_write(s_handle, data, len);
     if (e != ESP_OK) {
@@ -129,6 +144,11 @@ esp_err_t ota_finish(char *err, size_t errlen)
     }
     if (s_received != s_size) {
         snprintf(err, errlen, "got %u of %u bytes", (unsigned)s_received, (unsigned)s_size);
+        ota_abort();
+        return ESP_ERR_INVALID_SIZE;
+    }
+    if (!s_checked) {
+        snprintf(err, errlen, "image too short to be an app");
         ota_abort();
         return ESP_ERR_INVALID_SIZE;
     }
@@ -158,5 +178,15 @@ void ota_confirm_boot(void)
     if (esp_ota_get_state_partition(running, &state) == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY) {
         esp_ota_mark_app_valid_cancel_rollback();
         ESP_LOGI(TAG, "new firmware %s confirmed", esp_app_get_description()->version);
+    }
+}
+
+void ota_reject_boot(void)
+{
+    esp_ota_img_states_t state;
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    if (esp_ota_get_state_partition(running, &state) == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY) {
+        ESP_LOGE(TAG, "new firmware %s did not start properly; rolling back", esp_app_get_description()->version);
+        esp_ota_mark_app_invalid_rollback_and_reboot();
     }
 }

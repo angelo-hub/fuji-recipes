@@ -8,7 +8,8 @@
 
 int recipes_load(void);
 int recipes_count(void);
-const fuji_recipe_t *recipes_get(int i);
+// Copies recipe i; false if the list (maybe just replaced) has no such entry.
+bool recipes_copy(int i, fuji_recipe_t *out);
 
 // Bumped on every replace; persisted, so the app can tell the list changed.
 uint32_t recipes_rev(void);

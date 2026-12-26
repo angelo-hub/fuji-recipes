@@ -13,8 +13,8 @@
     "lint": "oxlint",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
-    "services:up": "docker compose -f docker-compose.dev.yml up -d",
-    "services:down": "docker compose -f docker-compose.dev.yml down",
+    "services:up": "docker compose -f apps/api/docker-compose.dev.yml up -d",
+    "services:down": "docker compose -f apps/api/docker-compose.dev.yml down",
     "hooks": "lefthook install"
   },
   "devDependencies": {

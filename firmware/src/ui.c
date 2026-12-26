@@ -132,7 +132,8 @@ static int slot_items(void)
 static void slot_item_label(int i, char *buf, size_t n)
 {
     int rc = recipes_count();
-    if (i < rc) snprintf(buf, n, "%s", recipes_get(i)->name);
+    fuji_recipe_t r;
+    if (i < rc) snprintf(buf, n, "%s", recipes_copy(i, &r) ? r.name : "");
     else if (i == rc) snprintf(buf, n, "[Current settings]");
     else snprintf(buf, n, "[Undo last write]");
 }
@@ -228,7 +229,9 @@ static void do_write(void)
         return;
     }
     char err[48] = "";
-    esp_err_t e = fuji_write_slot(s_slot, &s_sel, progress, err, sizeof(err));
+    // An undo restores the backup with the settings a normal write overrides.
+    esp_err_t e = s_src == SRC_BACKUP ? fuji_undo_slot(s_slot, progress, err, sizeof(err))
+                                      : fuji_write_slot(s_slot, &s_sel, progress, err, sizeof(err));
     if (e == ESP_OK) {
         snprintf(s_result[0], sizeof(s_result[0]), "C%d written", s_slot);
         snprintf(s_result[1], sizeof(s_result[1]), "%s", s_sel.name);
@@ -241,8 +244,9 @@ static void do_write(void)
     }
     // Re-read the slot so the home screen shows what the camera has now.
     char rerr[40];
+    // s_seen_writes stays: the phone may have written another slot meanwhile, so
+    // the home screen re-reads them all.
     s_cam_ok[s_slot - 1] = fuji_read_slot(s_slot, &s_cam[s_slot - 1], rerr, sizeof(rerr)) == ESP_OK;
-    s_seen_writes = fuji_write_count();
     s_screen = S_RESULT;
 }
 
@@ -272,10 +276,21 @@ static void on_button(btn_event_t ev)
         if (ev == BTN_OK) {
             int rc = recipes_count();
             if (s_cursor < rc) {
+                if (!recipes_copy(s_cursor, &s_sel)) break; // the list just changed under the menu
                 s_src = SRC_RECIPE;
-                s_sel = *recipes_get(s_cursor);
             } else if (s_cursor == rc) {
-                if (!s_cam_ok[s_slot - 1]) break;
+                // What the camera holds now: the phone may have written it since the home screen.
+                char err[40];
+                message("Reading camera", "Reading slot...", NULL);
+                s_cam_ok[s_slot - 1] = fuji_read_slot(s_slot, &s_cam[s_slot - 1], err, sizeof(err)) == ESP_OK;
+                if (!s_cam_ok[s_slot - 1]) {
+                    ESP_LOGW(TAG, "C%d: %s", s_slot, err);
+                    snprintf(s_result[0], sizeof(s_result[0]), "Read failed");
+                    snprintf(s_result[1], sizeof(s_result[1]), "%.21s", err);
+                    s_result[2][0] = 0;
+                    s_screen = S_RESULT;
+                    break;
+                }
                 s_src = SRC_CURRENT;
                 s_sel = s_cam[s_slot - 1];
             } else {

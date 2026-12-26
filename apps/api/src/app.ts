@@ -66,7 +66,7 @@ const listQuerySchema = z.object({
 const reportSchema = z.strictObject({
   reason: z.string().trim().min(1).max(500),
   /** Report one review instead of the recipe. */
-  reviewId: z.string().max(40).optional(),
+  reviewId: z.string().min(1).max(40).optional(),
 })
 
 const pageQuerySchema = z.object({
@@ -311,6 +311,11 @@ export function createApp(deps: AppDeps) {
     const claims = verifyUpload(req.data.token, deps.uploadSecret)
     if (!claims || claims.recipeId !== id)
       return c.json({ error: 'invalid or expired upload token' }, 400)
+    // The image takes the upload's id, so a retry after a lost reply gets the
+    // same image back instead of a second copy.
+    const imageId = claims.key.slice(claims.key.lastIndexOf('/') + 1)
+    const done = await store.findImage(id, imageId)
+    if (done) return c.json(done, 200)
     if ((await store.imageCount(id)) >= LIMITS.imagesPerRecipe) {
       await blobs.delete([claims.key])
       return c.json({ error: `a recipe has at most ${LIMITS.imagesPerRecipe} images` }, 409)
@@ -329,11 +334,10 @@ export function createApp(deps: AppDeps) {
     // the image row. If anything fails in between, the janitor removes the
     // orphan after FINALIZE_GRACE_MS. The staged upload is kept until the row is
     // committed, so the phone can retry with the same token.
-    const imageId = newId(12)
     const key = `images/${id}/${imageId}.webp`
     await store.reserveKey(key, FINALIZE_GRACE_MS)
     await blobs.put(key, processed.data, 'image/webp')
-    const image = await store.addImage(
+    const added = await store.addImage(
       {
         id: imageId,
         recipeId: id,
@@ -345,14 +349,17 @@ export function createApp(deps: AppDeps) {
       },
       LIMITS.imagesPerRecipe,
     )
-    if (!image) {
+    if (typeof added === 'string') {
       await deleteNow(store, blobs, [key])
       await blobs.delete([claims.key]).catch(() => {})
+      if (added === 'gone') return c.json({ error: 'not found' }, 404)
+      if (added === 'expired')
+        return c.json({ error: 'the upload took too long to finish; upload it again' }, 409)
       return c.json({ error: `a recipe has at most ${LIMITS.imagesPerRecipe} images` }, 409)
     }
     // Staged uploads also expire through the tmp/ lifecycle rule, so a failure here is harmless.
     await blobs.delete([claims.key]).catch(() => {})
-    return c.json(image, 201)
+    return c.json(added.image, added.created ? 201 : 200)
   })
 
   app.delete('/v1/recipes/:id/images/:imageId', async (c) => {

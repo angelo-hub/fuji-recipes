@@ -44,10 +44,13 @@ export interface FujiShot {
 // ---------------------------------------------------------------- byte reading
 
 class Reader {
-  constructor(
-    private readonly b: Uint8Array,
-    private readonly le: boolean,
-  ) {}
+  private readonly b: Uint8Array
+  private readonly le: boolean
+
+  constructor(b: Uint8Array, le: boolean) {
+    this.b = b
+    this.le = le
+  }
   get length(): number {
     return this.b.length
   }

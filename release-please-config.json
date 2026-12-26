@@ -15,13 +15,19 @@
         "apps/api",
         "apps/web",
         "packages/share",
-        "scripts",
-        "docker-compose.dev.yml",
-        "PLAN.md"
+        "scripts"
       ],
       "extra-files": [
-        { "type": "json", "path": "apps/fuji/package.json", "jsonpath": "$.version" },
-        { "type": "json", "path": "apps/fuji/app.json", "jsonpath": "$.expo.version" }
+        {
+          "type": "json",
+          "path": "apps/fuji/package.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "apps/fuji/app.json",
+          "jsonpath": "$.expo.version"
+        }
       ]
     },
     "firmware": {

@@ -1,25 +1,49 @@
 {
   "$schema": "https://turborepo.com/schema.json",
   "tasks": {
+    "transit": {
+      "dependsOn": ["^transit"]
+    },
     "build": {
       "dependsOn": ["^build"],
       "outputs": ["dist/**", "lib/**"]
     },
     "typecheck": {
+      "dependsOn": ["transit"],
       "outputs": []
     },
     "test": {
+      "dependsOn": ["transit"],
+      "outputs": []
+    },
+    "@fuji/share#test": {
+      "dependsOn": ["transit"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/firmware/data/recipes.json"],
       "outputs": []
     },
     "dev": {
       "cache": false,
-      "persistent": true
+      "persistent": true,
+      "passThroughEnv": [
+        "PORT",
+        "DATABASE_URL",
+        "UPLOAD_TOKEN_SECRET",
+        "HASH_PEPPER",
+        "ADMIN_TOKEN",
+        "PROXY_SECRET",
+        "CORS_ORIGINS",
+        "S3_*",
+        "API_URL",
+        "API_PROXY_SECRET"
+      ]
     },
     "db:generate": {
-      "cache": false
+      "cache": false,
+      "passThroughEnv": ["DATABASE_URL"]
     },
     "db:migrate": {
-      "cache": false
+      "cache": false,
+      "passThroughEnv": ["DATABASE_URL"]
     }
   },
   "globalDependencies": ["pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.base.json"]

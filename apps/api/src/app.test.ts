@@ -523,6 +523,55 @@ describe('recovery', () => {
     expect([...blobs.objects.keys()].filter((k) => k.startsWith('images/'))).toHaveLength(6)
   })
 
+  it('completing the same upload twice gives one image', async () => {
+    const { recipe: shared, manageToken } = await publish()
+    const body = await photo()
+    const res = await call(
+      'POST',
+      `/v1/recipes/${shared.id}/images`,
+      { contentType: 'image/jpeg', size: body.length },
+      manageToken,
+    )
+    const { url, token } = (await res.json()) as ImageUploadResponse
+    blobs.upload(url, body, 'image/jpeg')
+    const complete = () =>
+      call('POST', `/v1/recipes/${shared.id}/images/complete`, { token }, manageToken)
+    const [a, b] = await Promise.all([complete(), complete()])
+    expect([a.status, b.status].toSorted()).toEqual([200, 201])
+    const first = (await a.json()) as SharedImage
+    expect(((await b.json()) as SharedImage).id).toBe(first.id)
+    // Again after the staged upload is gone: still the same image.
+    const again = await complete()
+    expect(again.status).toBe(200)
+    expect(((await again.json()) as SharedImage).id).toBe(first.id)
+    const got = (await (await call('GET', `/v1/recipes/${shared.id}`)).json()) as SharedRecipe
+    expect(got.images).toHaveLength(1)
+    expect(await store.dueDeletions(10)).toEqual([])
+  })
+
+  it('refuses a completion whose reservation lapsed, and the janitor spares images in use', async () => {
+    const { recipe: shared, manageToken } = await publish()
+    const key = `images/${shared.id}/late.webp`
+    await store.reserveKey(key, -1)
+    const late = {
+      id: 'late',
+      recipeId: shared.id,
+      key,
+      width: 1,
+      height: 1,
+      caption: null,
+      subjects: [],
+    }
+    expect(await store.addImage(late, 6)).toBe('expired')
+    // A key an image row still uses is dropped from the queue, not deleted.
+    await upload(shared.id, manageToken, await photo())
+    const [used] = [...blobs.objects.keys()].filter((k) => k.startsWith('images/'))
+    await store.reserveKey(used!, -1)
+    await sweep(store, blobs, day)
+    expect(blobs.objects.has(used!)).toBe(true)
+    expect(await store.dueDeletions(10)).toEqual([])
+  })
+
   it('refuses a report for a review of another recipe', async () => {
     const a = await publish()
     const b = await publish()

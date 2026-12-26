@@ -9,6 +9,9 @@ esp_err_t ble_start(void);
 // True while a phone is connected and listening for notifications.
 bool ble_connected(void);
 
+// Changes every time a phone disconnects, so a session can tell it outlived its connection.
+uint32_t ble_generation(void);
+
 // Next complete line the phone sent (malloc'd, caller frees), or NULL after `wait`.
 char *ble_next_line(TickType_t wait);
 

@@ -10,7 +10,8 @@ nav_order: 2
 - ESP32-S3-N16R8 dev board (DevKitC-1 or a clone with two USB-C ports: **USB** and **COM**)
 - 0.96" I2C OLED, 128×64, SSD1306 (pins GND / VCC / SCL / SDA)
 - Three push buttons (any momentary switch; an "8 push buttons" module works, with only three keys wired)
-- A USB-C cable to the camera
+- A USB host (OTG) connection for the camera: either a USB-C breakout and two resistors, or a
+  USB-C → USB-A OTG adapter and a USB-A to USB-C cable (see the [enclosure](#enclosure) variants)
 
 All wiring is on the board's bottom header. Every GND pin is the same ground.
 
@@ -41,7 +42,10 @@ Internal pull-ups, active low: each button connects its GPIO to GND.
 
 ## Camera
 
-- Camera USB-C → the board's native **USB** port (GPIO 19/20).
+- Camera → the board's native **USB** port (GPIO 19/20), through a USB host (OTG)
+  connection. A plain C-to-C cable into the board's port does not work: that port is a
+  device, and the camera only talks to a host. Use the soldered USB-C breakout with two
+  resistors or the OTG adapter, as in `hardware/enclosure/README.md`.
 - Power and flash the board through the **COM** (UART) port.
 - Bridge the **IN-OUT** solder pads so the USB port supplies 5 V to the camera.
 - On the camera: **Connection Setting → PC Connection Mode → USB RAW CONV./BACKUP RESTORE**.

@@ -445,6 +445,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@fuji-sync/recipes':
+        specifier: workspace:*
+        version: link:../recipes
       '@types/node':
         specifier: ^22.20.2
         version: 22.20.8

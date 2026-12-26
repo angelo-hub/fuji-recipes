@@ -125,7 +125,10 @@ service is built from, so firmware or docs commits don't redeploy anything.
 
 1. Create a bucket and connect a custom domain to it (Settings → Public
    access). That domain is `S3_PUBLIC_URL`. Only `images/` keys are ever linked
-   publicly, and staged uploads use random keys nobody else learns.
+   publicly, and staged uploads use random keys nobody else learns. A custom
+   domain serves the whole bucket, though, so also block `tmp/` on it: a WAF
+   custom rule on the zone, `starts_with(http.request.uri.path, "/tmp/")` →
+   Block. Check that `curl -I https://<domain>/tmp/x` answers 403.
 2. Expire abandoned staged uploads once:
    `R2_ENDPOINT=… R2_BUCKET=… AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… scripts/r2-lifecycle.sh`
    (needs an Admin Read & Write token; `--dry-run` prints the rule first).

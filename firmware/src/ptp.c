@@ -357,7 +357,13 @@ static void session_task(void *arg)
     static uint8_t info[2048];
     for (;;) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        // The state is published before the lock is released: close_device() may be
+        // waiting for it, and its CAM_NONE must not be overwritten afterwards.
         xSemaphoreTake(s_lock, portMAX_DELAY);
+        if (!s_dev) { // unplugged before the session could start
+            xSemaphoreGive(s_lock);
+            continue;
+        }
         uint16_t rc = 0;
         uint32_t sid = 1;
         s_tid = 0;
@@ -368,21 +374,21 @@ static void session_task(void *arg)
             err = transact(PTP_OP_OPEN_SESSION, &sid, 1, NULL, 0, NULL, 0, NULL, &rc);
         }
         if (err != ESP_OK || rc != PTP_RC_OK) {
-            xSemaphoreGive(s_lock);
             char m[48];
             snprintf(m, sizeof(m), "OpenSession err %d rc 0x%04X", err, rc);
             set_error(m);
+            xSemaphoreGive(s_lock);
             continue;
         }
         size_t n = 0;
         strcpy(s_model, "camera");
         if (transact(PTP_OP_GET_DEVICE_INFO, NULL, 0, NULL, 0, info, sizeof(info), &n, &rc) == ESP_OK && rc == PTP_RC_OK)
             parse_device_info(info, n < sizeof(info) ? n : sizeof(info));
-        xSemaphoreGive(s_lock);
-        ESP_LOGI(TAG, "session open: %s", s_model);
         s_err[0] = 0;
         s_gen++;
         s_state = CAM_READY;
+        xSemaphoreGive(s_lock);
+        ESP_LOGI(TAG, "session open: %s", s_model);
     }
 }
 

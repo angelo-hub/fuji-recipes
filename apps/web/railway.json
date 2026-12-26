@@ -3,7 +3,16 @@
   "build": {
     "builder": "DOCKERFILE",
     "dockerfilePath": "apps/web/Dockerfile",
-    "watchPatterns": ["apps/web/**", "packages/share/**", "pnpm-lock.yaml"]
+    "watchPatterns": [
+      "apps/web/**",
+      "packages/share/**",
+      "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
+      ".npmrc",
+      "package.json",
+      "tsconfig.base.json",
+      ".dockerignore"
+    ]
   },
   "deploy": {
     "healthcheckPath": "/privacy",

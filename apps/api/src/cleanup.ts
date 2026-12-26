@@ -18,13 +18,9 @@ export async function sweep(
 ): Promise<void> {
   await store.deleteOldQuota(today)
   if (!blobs) return
-  for (;;) {
-    const keys = await store.dueDeletions(500)
-    if (keys.length === 0) return
-    await blobs.delete(keys)
-    await store.finishDeletions(keys)
-    if (keys.length < 500) return
-  }
+  let handled
+  do handled = await store.sweepDeletions(500, (keys) => blobs.delete(keys))
+  while (handled === 500)
 }
 
 /**

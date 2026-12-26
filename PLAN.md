@@ -30,8 +30,14 @@ here into issues and PRs when someone picks them up.
    Block Store), so a new phone keeps its manage tokens and device key without
    an account.
 4. **Deploy** the api and web services and Postgres on Railway, plus the R2
-   bucket with its custom domain and the `scripts/r2-lifecycle.sh` rule. Add
-   scheduled Postgres backups.
+   bucket with its custom domain, the `tmp/` block rule and the
+   `scripts/r2-lifecycle.sh` rule. Add scheduled Postgres backups.
+5. **Pair the remote with its owner's phone.** Any nearby phone can connect
+   while the owner's is away and change the library, write slots or start an
+   update. Bond with LE Secure Connections (passkey shown on the OLED, or a
+   button press to allow a new phone), and refuse writes from unbonded peers.
+   Needs firmware (NimBLE security, bond storage, a "forget phones" menu item)
+   and app changes (pairing prompts on iOS and Android), so it is its own PR.
 
 ## Creators
 

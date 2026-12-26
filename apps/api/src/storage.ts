@@ -112,8 +112,9 @@ export class R2Store implements BlobStore {
         Key: key,
         Body: body,
         ContentType: contentType,
-        // Keys are never reused (a new image gets a new id), so the copy can be cached forever.
-        CacheControl: 'public, max-age=31536000, immutable',
+        // Keys are never reused, but a day rather than forever: a deleted photo
+        // must also drop out of caches (the privacy page promises a day).
+        CacheControl: 'public, max-age=86400',
       }),
     )
   }

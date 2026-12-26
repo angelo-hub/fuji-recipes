@@ -38,8 +38,11 @@ void app_main(void)
     fuji_init();
     recipes_load();
     ptp_start();
-    link_start(); // Bluetooth: the phone app syncs recipes, writes slots and updates firmware
-    ota_confirm_boot(); // got this far: keep this firmware rather than roll back
+    // Bluetooth: the phone app syncs recipes, writes slots and updates firmware.
+    // Only keep this firmware once that works: without it the phone cannot send a
+    // fix, so a trial image that breaks Bluetooth goes back to the previous one.
+    if (link_start() == ESP_OK) ota_confirm_boot();
+    else ota_reject_boot();
     ESP_LOGI(TAG, "ready: GPIO%d prev, GPIO%d next, GPIO%d ok (hold = back)", PIN_BTN_PREV, PIN_BTN_NEXT, PIN_BTN_OK);
     ui_run();
 }

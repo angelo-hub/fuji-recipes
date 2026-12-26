@@ -1,6 +1,6 @@
 """Render preview images of enclosure_<variant>.blend.
 
-    /Applications/Blender.app/Contents/MacOS/Blender -b enclosure/enclosure_soldered.blend --python enclosure/render.py
+    /Applications/Blender.app/Contents/MacOS/Blender -b hardware/enclosure/enclosure_soldered.blend --python hardware/enclosure/render.py
 """
 
 import math

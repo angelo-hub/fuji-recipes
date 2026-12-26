@@ -5,6 +5,7 @@ import {
   count,
   desc,
   eq,
+  gt,
   inArray,
   lt,
   lte,
@@ -216,6 +217,9 @@ export class RecipeStore {
    */
   async delete(id: string): Promise<string[]> {
     return this.db.transaction(async (tx) => {
+      // Locked first, so an image completing meanwhile (addImage) either
+      // commits before the keys are read or finds the recipe gone.
+      await lockRecipe(tx, id)
       const rows = await tx.select({ key: images.key }).from(images).where(eq(images.recipeId, id))
       const keys = rows.map((r) => r.key)
       await queueDeletions(tx, keys, new Date())
@@ -232,24 +236,52 @@ export class RecipeStore {
     return row?.n ?? 0
   }
 
+  /** An image of the recipe, if it exists. */
+  async findImage(recipeId: string, imageId: string): Promise<SharedImage | null> {
+    const [row] = await this.db
+      .select()
+      .from(images)
+      .where(and(eq(images.id, imageId), eq(images.recipeId, recipeId)))
+    return row ? this.toImage(row) : null
+  }
+
   /**
-   * Records an image whose public copy is already in the bucket, unless the
-   * recipe is gone or already has `limit` images: then null, and the caller
-   * removes the object. The recipe row is locked, so concurrent completions
-   * can't both squeeze under the limit. The same transaction clears the key's
-   * pending deletion (reserveKey), which is what makes the object permanent.
+   * Records an image whose public copy is already in the bucket. The recipe row
+   * is locked, so concurrent completions can't both squeeze under the limit, and
+   * the same transaction clears the key's pending deletion (reserveKey), which
+   * is what makes the object permanent.
+   *
+   * The image id comes from the upload, so completing the same upload twice
+   * returns the first image (`created: false`) instead of adding another.
+   * Otherwise the answer is 'gone' (no recipe), 'full' (`limit` images) or
+   * 'expired' (the reservation lapsed, or the janitor has claimed the key), and
+   * the caller removes the object.
    */
   async addImage(
     image: Omit<ImageRow, 'createdAt' | 'position'>,
     limit: number,
-  ): Promise<SharedImage | null> {
+  ): Promise<{ image: SharedImage; created: boolean } | 'gone' | 'full' | 'expired'> {
     return this.db.transaction(async (tx) => {
-      if (!(await lockRecipe(tx, image.recipeId))) return null
+      if (!(await lockRecipe(tx, image.recipeId))) return 'gone'
+      const [done] = await tx.select().from(images).where(eq(images.id, image.id))
+      if (done) {
+        if (done.recipeId !== image.recipeId) return 'gone'
+        await tx.delete(pendingDeletions).where(eq(pendingDeletions.key, image.key))
+        return { image: this.toImage(done), created: false }
+      }
+      // Locks the reservation too: a sweep holding it (sweepDeletions) is
+      // removing the object, and once it commits the row is gone.
+      const [reserved] = await tx
+        .select({ key: pendingDeletions.key })
+        .from(pendingDeletions)
+        .where(and(eq(pendingDeletions.key, image.key), gt(pendingDeletions.notBefore, new Date())))
+        .for('update')
+      if (!reserved) return 'expired'
       const [held] = await tx
         .select({ n: count() })
         .from(images)
         .where(eq(images.recipeId, image.recipeId))
-      if ((held?.n ?? 0) >= limit) return null
+      if ((held?.n ?? 0) >= limit) return 'full'
       const [row] = await tx
         .insert(images)
         .values({
@@ -259,7 +291,7 @@ export class RecipeStore {
         .returning()
       await tx.delete(pendingDeletions).where(eq(pendingDeletions.key, image.key))
       await tx.update(recipes).set({ updatedAt: new Date() }).where(eq(recipes.id, image.recipeId))
-      return this.toImage(row!)
+      return { image: this.toImage(row!), created: true }
     })
   }
 
@@ -293,6 +325,37 @@ export class RecipeStore {
       .orderBy(asc(pendingDeletions.notBefore))
       .limit(limit)
     return rows.map((r) => r.key)
+  }
+
+  /**
+   * One janitor batch: removes up to `limit` due keys from the bucket with
+   * `remove`, holding their rows locked meanwhile, so a late completion
+   * (addImage) either committed before or finds its reservation gone. Keys an
+   * image row still uses (a retried completion reserved them again) leave the
+   * queue without touching the bucket. If `remove` throws, nothing leaves the
+   * queue and the next sweep retries. Returns how many keys it handled.
+   */
+  async sweepDeletions(limit: number, remove: (keys: string[]) => Promise<void>): Promise<number> {
+    return this.db.transaction(async (tx) => {
+      const rows = await tx
+        .select({ key: pendingDeletions.key })
+        .from(pendingDeletions)
+        .where(lte(pendingDeletions.notBefore, new Date()))
+        .orderBy(asc(pendingDeletions.notBefore))
+        .limit(limit)
+        .for('update', { skipLocked: true })
+      const keys = rows.map((r) => r.key)
+      if (keys.length === 0) return 0
+      const used = await tx
+        .select({ key: images.key })
+        .from(images)
+        .where(inArray(images.key, keys))
+      const inUse = new Set(used.map((r) => r.key))
+      const orphans = keys.filter((k) => !inUse.has(k))
+      if (orphans.length) await remove(orphans)
+      await tx.delete(pendingDeletions).where(inArray(pendingDeletions.key, keys))
+      return keys.length
+    })
   }
 
   /** Marks keys as removed from the bucket. */
@@ -386,6 +449,11 @@ export class RecipeStore {
   ): Promise<{ review: SharedReview; created: boolean } | null> {
     const now = new Date()
     return this.withStats(recipeId, async (tx) => {
+      // The recipe is locked, so this device's review can't appear in between.
+      const [before] = await tx
+        .select({ id: reviews.id })
+        .from(reviews)
+        .where(and(eq(reviews.recipeId, recipeId), eq(reviews.reviewerHash, reviewerHash)))
       const [row] = await tx
         .insert(reviews)
         .values({
@@ -408,7 +476,7 @@ export class RecipeStore {
           },
         })
         .returning()
-      return { review: toReview(row!), created: row!.createdAt.getTime() === now.getTime() }
+      return { review: toReview(row!), created: !before }
     })
   }
 

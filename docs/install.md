@@ -9,7 +9,8 @@ nav_order: 3
 
 Connect the board's **COM** port to your computer, then press the button below.
 It needs Chrome or Edge on a desktop (Web Serial). The installer flashes the latest
-release and keeps the recipe library already on the remote.
+release. When it asks whether to erase the device, leave **Erase device** unticked to
+keep the recipe library and slot backups already on the remote.
 
 <script type="module" src="https://unpkg.com/esp-web-tools@10.1.1/dist/web/install-button.js?module"></script>
 <esp-web-install-button manifest="{{ '/firmware/manifest.json' | relative_url }}">

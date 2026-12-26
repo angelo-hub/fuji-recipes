@@ -210,6 +210,20 @@ static int s_pin_a = -1, s_pin_b = -1;
 
 bool oled_ready(void) { return s_dev != NULL || s_sw; }
 
+// Forgets the display so oled_ready() is false and oled_retry() starts over.
+static void drop_display(void)
+{
+    if (s_dev) {
+        i2c_master_bus_rm_device(s_dev);
+        s_dev = NULL;
+    }
+    if (s_bus) {
+        i2c_del_master_bus(s_bus);
+        s_bus = NULL;
+    }
+    s_sw = false;
+}
+
 void oled_retry(void)
 {
     static int64_t next;
@@ -297,6 +311,7 @@ esp_err_t oled_init(int pin_a, int pin_b)
     esp_err_t err = cmds(init, sizeof(init));
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "display init failed: %s", esp_err_to_name(err));
+        drop_display();
         return err;
     }
     // Boot test: whole screen lit for a second, so a dead panel is obvious.
@@ -345,14 +360,6 @@ void oled_flush(void)
     if (!s_sent_valid) {
         // Display stopped answering (loose wire?). Drop it; oled_retry() reconnects.
         ESP_LOGW(TAG, "display stopped responding, reconnecting");
-        if (s_dev) {
-            i2c_master_bus_rm_device(s_dev);
-            s_dev = NULL;
-        }
-        if (s_bus) {
-            i2c_del_master_bus(s_bus);
-            s_bus = NULL;
-        }
-        s_sw = false;
+        drop_display();
     }
 }

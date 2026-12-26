@@ -227,11 +227,19 @@ static esp_err_t read_slot(int slot, fuji_recipe_t *r, char *err, size_t errlen)
         *(uint16_t *)map[i].dst = v; // int16 fields share the bit pattern
     }
     uint16_t nr = 0;
-    if (get_u16(P_NR, &nr) == ESP_OK) r->nr = nr_from_wire(nr);
+    if (get_u16(P_NR, &nr) != ESP_OK) {
+        snprintf(err, errlen, "Read 0x%04X failed", P_NR);
+        return ESP_FAIL;
+    }
+    r->nr = nr_from_wire(nr);
     if (r->grain == 6 || r->grain == 7) r->grain = 1; // "Off" reads back with a size
     if (r->dr == 0xFFFF) r->dr = 0;                    // DR Auto / priority active
-    get_name(r->name, sizeof(r->name));
-    if (r->film_sim == 0xFFFF) snprintf(r->name, sizeof(r->name), "(empty)");
+    if (r->film_sim == 0xFFFF) {
+        snprintf(r->name, sizeof(r->name), "(empty)"); // an empty slot may have no name to read
+    } else if (get_name(r->name, sizeof(r->name)) != ESP_OK) {
+        snprintf(err, errlen, "Read name failed");
+        return ESP_FAIL;
+    }
     return ESP_OK;
 }
 
@@ -245,16 +253,44 @@ esp_err_t fuji_read_slot(int slot, fuji_recipe_t *r, char *err, size_t errlen)
 
 // ---------------------------------------------------------------- backup
 
-static void backup_key(int slot, char *k) { snprintf(k, 8, "bak_c%d", slot); }
+// Properties every write sets to fixed values but fuji_recipe_t does not hold.
+// Kept under their own key so backups saved before they existed still load.
+typedef struct {
+    uint16_t dr_priority;
+    uint16_t smooth_skin;
+} extras_t;
 
-static void backup_save(int slot, const fuji_recipe_t *r)
+static const extras_t WRITE_EXTRAS = {.dr_priority = 0, .smooth_skin = 1};
+
+static void backup_key(int slot, char *k) { snprintf(k, 8, "bak_c%d", slot); }
+static void extras_key(int slot, char *k) { snprintf(k, 12, "bakx_c%d", slot); }
+
+static esp_err_t backup_save(int slot, const fuji_recipe_t *r, const extras_t *x)
 {
     nvs_handle_t h;
-    if (nvs_open("fuji", NVS_READWRITE, &h) != ESP_OK) return;
-    char k[8];
+    esp_err_t e = nvs_open("fuji", NVS_READWRITE, &h);
+    if (e != ESP_OK) return e;
+    char k[8], kx[12];
     backup_key(slot, k);
-    nvs_set_blob(h, k, r, sizeof(*r));
-    nvs_commit(h);
+    extras_key(slot, kx);
+    e = nvs_set_blob(h, k, r, sizeof(*r));
+    if (e == ESP_OK) e = nvs_set_blob(h, kx, x, sizeof(*x));
+    if (e == ESP_OK) e = nvs_commit(h);
+    nvs_close(h);
+    return e;
+}
+
+// The extras saved with a slot's backup, or what a write sets for older backups.
+static void backup_extras(int slot, extras_t *out)
+{
+    *out = WRITE_EXTRAS;
+    nvs_handle_t h;
+    if (nvs_open("fuji", NVS_READONLY, &h) != ESP_OK) return;
+    char kx[12];
+    extras_key(slot, kx);
+    extras_t x;
+    size_t n = sizeof(x);
+    if (nvs_get_blob(h, kx, &x, &n) == ESP_OK && n == sizeof(x)) *out = x;
     nvs_close(h);
 }
 
@@ -278,20 +314,40 @@ typedef struct {
     const char *label;
 } step_t;
 
-static esp_err_t write_slot(int slot, const fuji_recipe_t *r, fuji_progress_cb cb, char *err, size_t errlen);
+static esp_err_t write_slot(int slot, const fuji_recipe_t *r, const extras_t *x, fuji_progress_cb cb, char *err,
+                            size_t errlen);
 
 esp_err_t fuji_write_slot(int slot, const fuji_recipe_t *r, fuji_progress_cb cb, char *err, size_t errlen)
 {
-    // Copy first: an undo passes the backup, which this write replaces.
+    // Copy first: the caller may pass the backup, which this write replaces.
     fuji_recipe_t copy = *r;
     cam_lock();
-    esp_err_t e = write_slot(slot, &copy, cb, err, errlen);
+    esp_err_t e = write_slot(slot, &copy, &WRITE_EXTRAS, cb, err, errlen);
     s_writes++;
     cam_unlock();
     return e;
 }
 
-static esp_err_t write_slot(int slot, const fuji_recipe_t *r, fuji_progress_cb cb, char *err, size_t errlen)
+esp_err_t fuji_undo_slot(int slot, fuji_progress_cb cb, char *err, size_t errlen)
+{
+    fuji_recipe_t backup;
+    extras_t x;
+    cam_lock();
+    esp_err_t e = ESP_ERR_NOT_FOUND;
+    if (!fuji_backup_get(slot, &backup)) {
+        snprintf(err, errlen, "Nothing to undo");
+    } else {
+        // Read before the write: it saves the slot as it is now over the backup.
+        backup_extras(slot, &x);
+        e = write_slot(slot, &backup, &x, cb, err, errlen);
+        s_writes++;
+    }
+    cam_unlock();
+    return e;
+}
+
+static esp_err_t write_slot(int slot, const fuji_recipe_t *r, const extras_t *x, fuji_progress_cb cb, char *err,
+                            size_t errlen)
 {
     uint16_t mode = 0;
     if (!fuji_mode_ok(&mode)) {
@@ -302,8 +358,18 @@ static esp_err_t write_slot(int slot, const fuji_recipe_t *r, fuji_progress_cb c
     // 1. Backup the current contents of the slot.
     if (cb) cb("Backing up");
     fuji_recipe_t old;
+    extras_t old_x;
     if (read_slot(slot, &old, err, errlen) != ESP_OK) return ESP_FAIL;
-    backup_save(slot, &old);
+    if (get_u16(P_DR_PRIORITY, &old_x.dr_priority) != ESP_OK || get_u16(P_SMOOTH_SKIN, &old_x.smooth_skin) != ESP_OK) {
+        snprintf(err, errlen, "Backup read failed");
+        return ESP_FAIL;
+    }
+    esp_err_t be = backup_save(slot, &old, &old_x);
+    if (be != ESP_OK) {
+        // Without a saved backup there is no undo: leave the slot alone.
+        snprintf(err, errlen, "Backup save: %s", esp_err_to_name(be));
+        return be;
+    }
 
     // 2. Select the slot (fuji_read_slot already did, but re-check).
     if (select_slot(slot) != ESP_OK) {
@@ -324,12 +390,12 @@ static esp_err_t write_slot(int slot, const fuji_recipe_t *r, fuji_progress_cb c
     step_t steps[20];
     int n = 0;
     steps[n++] = (step_t){P_FILM, r->film_sim, "Film sim"};
-    steps[n++] = (step_t){P_DR_PRIORITY, 0, "D-Range Pri"};
+    steps[n++] = (step_t){P_DR_PRIORITY, x->dr_priority, "D-Range Pri"};
     if (r->dr) steps[n++] = (step_t){P_DR, r->dr, "Dyn range"};
     steps[n++] = (step_t){P_GRAIN, r->grain, "Grain"};
     if (!mono) steps[n++] = (step_t){P_CC, r->color_chrome, "Color Chrome"};
     if (!mono) steps[n++] = (step_t){P_FX_BLUE, r->fx_blue, "CC FX Blue"};
-    steps[n++] = (step_t){P_SMOOTH_SKIN, 1, "Smooth skin"};
+    steps[n++] = (step_t){P_SMOOTH_SKIN, x->smooth_skin, "Smooth skin"};
     steps[n++] = (step_t){P_WB, r->wb, "White bal"};
     if (r->wb == FUJI_WB_KELVIN) steps[n++] = (step_t){P_KELVIN, r->kelvin, "Kelvin"};
     if (!mono) steps[n++] = (step_t){P_WB_R, (uint16_t)r->wb_r, "WB shift R"};

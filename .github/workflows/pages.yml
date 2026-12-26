@@ -33,8 +33,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p docs/firmware
-          tag=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName \
-            --jq '[.[].tagName | select(startswith("firmware-v"))][0] // empty')
+          # Newest first; page through all releases, since app releases can push
+          # the last firmware one past any fixed limit.
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft | not) | select(.tag_name | startswith("firmware-v")) | .tag_name')
+          tag=$(printf '%s\n' "$tags" | head -n 1)
           if [ -n "$tag" ]; then
             gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir docs/firmware \
               --pattern '*.bin' --pattern 'manifest.json' --pattern 'firmware.json'

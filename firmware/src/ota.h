@@ -26,3 +26,7 @@ size_t ota_size(void);
 // Called once the firmware has started properly: keeps this image instead of
 // rolling back to the previous one on the next reset.
 void ota_confirm_boot(void);
+
+// Called when a trial image failed to start properly: restarts into the previous
+// image. Does nothing for an image already kept.
+void ota_reject_boot(void);

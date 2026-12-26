@@ -27,12 +27,14 @@ cat > "$out/firmware.json" <<JSON
 JSON
 
 # Offsets match partitions.csv. nvs (0x9000) is not written, so the recipe library
-# on the remote survives a reinstall.
+# on the remote survives a reinstall, as long as the chip is not erased first. ESP Web
+# Tools erases the whole chip on a new install unless new_install_prompt_erase lets
+# the user say no (the box is unticked by default).
 cat > "$out/manifest.json" <<JSON
 {
   "name": "Fuji Recipe Remote",
   "version": "$version",
-  "new_install_prompt_erase": false,
+  "new_install_prompt_erase": true,
   "builds": [
     {
       "chipFamily": "ESP32-S3",
