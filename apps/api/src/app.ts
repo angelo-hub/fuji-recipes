@@ -334,7 +334,10 @@ export function createApp(deps: AppDeps) {
     // the image row. If anything fails in between, the janitor removes the
     // orphan after FINALIZE_GRACE_MS. The staged upload is kept until the row is
     // committed, so the phone can retry with the same token.
-    const key = `images/${id}/${imageId}.webp`
+    // Each attempt writes its own public copy under its own reservation, so a
+    // slower duplicate can never hide its object from cleanup; only the attempt
+    // that commits keeps its copy.
+    const key = `images/${id}/${imageId}-${newId(6)}.webp`
     await store.reserveKey(key, FINALIZE_GRACE_MS)
     await blobs.put(key, processed.data, 'image/webp')
     const added = await store.addImage(
@@ -349,9 +352,10 @@ export function createApp(deps: AppDeps) {
       },
       LIMITS.imagesPerRecipe,
     )
-    if (typeof added === 'string') {
+    if (typeof added === 'string' || !added.created) {
       await deleteNow(store, blobs, [key])
       await blobs.delete([claims.key]).catch(() => {})
+      if (typeof added !== 'string') return c.json(added.image, 200)
       if (added === 'gone') return c.json({ error: 'not found' }, 404)
       if (added === 'expired')
         return c.json({ error: 'the upload took too long to finish; upload it again' }, 409)
@@ -359,7 +363,7 @@ export function createApp(deps: AppDeps) {
     }
     // Staged uploads also expire through the tmp/ lifecycle rule, so a failure here is harmless.
     await blobs.delete([claims.key]).catch(() => {})
-    return c.json(added.image, added.created ? 201 : 200)
+    return c.json(added.image, 201)
   })
 
   app.delete('/v1/recipes/:id/images/:imageId', async (c) => {

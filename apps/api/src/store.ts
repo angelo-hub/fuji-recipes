@@ -252,7 +252,8 @@ export class RecipeStore {
    * is what makes the object permanent.
    *
    * The image id comes from the upload, so completing the same upload twice
-   * returns the first image (`created: false`) instead of adding another.
+   * returns the first image (`created: false`, and this attempt's copy is the
+   * caller's to remove) instead of adding another.
    * Otherwise the answer is 'gone' (no recipe), 'full' (`limit` images) or
    * 'expired' (the reservation lapsed, or the janitor has claimed the key), and
    * the caller removes the object.
@@ -264,9 +265,10 @@ export class RecipeStore {
     return this.db.transaction(async (tx) => {
       if (!(await lockRecipe(tx, image.recipeId))) return 'gone'
       const [done] = await tx.select().from(images).where(eq(images.id, image.id))
+      // Another attempt already committed this upload. This attempt's copy keeps
+      // its reservation: the caller deletes it, or the janitor does.
       if (done) {
         if (done.recipeId !== image.recipeId) return 'gone'
-        await tx.delete(pendingDeletions).where(eq(pendingDeletions.key, image.key))
         return { image: this.toImage(done), created: false }
       }
       // Locks the reservation too: a sweep holding it (sweepDeletions) is

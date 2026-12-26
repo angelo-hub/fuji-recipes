@@ -54,10 +54,12 @@ static void camera_status(camera_t *c)
     case CAM_READY:
         // The USB mode only needs checking once per connection, but a read that
         // failed (rather than one that found the wrong mode) is tried again.
-        if (ptp_generation() != s_cam_gen) {
+        uint32_t gen = ptp_generation();
+        if (gen != s_cam_gen) {
             uint16_t mode = UINT16_MAX; // fuji_mode_ok only sets it when the read worked
             s_mode_ok = fuji_mode_ok(&mode);
-            if (s_mode_ok || mode != UINT16_MAX) s_cam_gen = ptp_generation();
+            // Cached only for the camera it probed: a reconnect meanwhile gets its own probe.
+            if ((s_mode_ok || mode != UINT16_MAX) && ptp_generation() == gen) s_cam_gen = gen;
         }
         c->state = s_mode_ok ? "ready" : "wrong-mode";
         snprintf(c->model, sizeof(c->model), "%s", ptp_model());
@@ -206,7 +208,7 @@ static void write_and_reply(int id, int slot, const fuji_recipe_t *recipe)
     char err[48] = "";
     s_progress_id = id;
     esp_err_t e = recipe ? fuji_write_slot(slot, recipe, progress, err, sizeof(err))
-                         : fuji_undo_slot(slot, progress, err, sizeof(err));
+                         : fuji_undo_slot(slot, NULL, progress, err, sizeof(err));
     if (e != ESP_OK) {
         ESP_LOGW(TAG, "C%d write failed: %s", slot, err);
         reply_error(id, err[0] ? err : "write failed");

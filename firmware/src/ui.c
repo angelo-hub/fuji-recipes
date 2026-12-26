@@ -230,7 +230,7 @@ static void do_write(void)
     }
     char err[48] = "";
     // An undo restores the backup with the settings a normal write overrides.
-    esp_err_t e = s_src == SRC_BACKUP ? fuji_undo_slot(s_slot, progress, err, sizeof(err))
+    esp_err_t e = s_src == SRC_BACKUP ? fuji_undo_slot(s_slot, &s_sel, progress, err, sizeof(err))
                                       : fuji_write_slot(s_slot, &s_sel, progress, err, sizeof(err));
     if (e == ESP_OK) {
         snprintf(s_result[0], sizeof(s_result[0]), "C%d written", s_slot);

@@ -280,18 +280,28 @@ static esp_err_t backup_save(int slot, const fuji_recipe_t *r, const extras_t *x
     return e;
 }
 
-// The extras saved with a slot's backup, or what a write sets for older backups.
-static void backup_extras(int slot, extras_t *out)
+// The extras saved with a slot's backup. A backup from before they were saved
+// has none: then what a write sets. Any other failure is an error, so an undo
+// never restores guessed values.
+static esp_err_t backup_extras(int slot, extras_t *out)
 {
-    *out = WRITE_EXTRAS;
     nvs_handle_t h;
-    if (nvs_open("fuji", NVS_READONLY, &h) != ESP_OK) return;
+    esp_err_t e = nvs_open("fuji", NVS_READONLY, &h);
+    if (e != ESP_OK) return e;
     char kx[12];
     extras_key(slot, kx);
     extras_t x;
     size_t n = sizeof(x);
-    if (nvs_get_blob(h, kx, &x, &n) == ESP_OK && n == sizeof(x)) *out = x;
+    e = nvs_get_blob(h, kx, &x, &n);
     nvs_close(h);
+    if (e == ESP_ERR_NVS_NOT_FOUND) {
+        *out = WRITE_EXTRAS;
+        return ESP_OK;
+    }
+    if (e != ESP_OK) return e;
+    if (n != sizeof(x)) return ESP_ERR_INVALID_SIZE;
+    *out = x;
+    return ESP_OK;
 }
 
 bool fuji_backup_get(int slot, fuji_recipe_t *out)
@@ -328,7 +338,7 @@ esp_err_t fuji_write_slot(int slot, const fuji_recipe_t *r, fuji_progress_cb cb,
     return e;
 }
 
-esp_err_t fuji_undo_slot(int slot, fuji_progress_cb cb, char *err, size_t errlen)
+esp_err_t fuji_undo_slot(int slot, const fuji_recipe_t *expect, fuji_progress_cb cb, char *err, size_t errlen)
 {
     fuji_recipe_t backup;
     extras_t x;
@@ -336,9 +346,14 @@ esp_err_t fuji_undo_slot(int slot, fuji_progress_cb cb, char *err, size_t errlen
     esp_err_t e = ESP_ERR_NOT_FOUND;
     if (!fuji_backup_get(slot, &backup)) {
         snprintf(err, errlen, "Nothing to undo");
-    } else {
+    } else if (expect && memcmp(expect, &backup, sizeof(backup)) != 0) {
+        // Another write replaced the backup after the user picked it.
+        snprintf(err, errlen, "Backup changed");
+        e = ESP_ERR_INVALID_STATE;
+    } else if ((e = backup_extras(slot, &x)) != ESP_OK) {
         // Read before the write: it saves the slot as it is now over the backup.
-        backup_extras(slot, &x);
+        snprintf(err, errlen, "Backup read: %s", esp_err_to_name(e));
+    } else {
         e = write_slot(slot, &backup, &x, cb, err, errlen);
         s_writes++;
     }

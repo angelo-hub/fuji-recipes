@@ -248,7 +248,8 @@ describe('images', () => {
       subjects: ['street'],
     })
     const keys = [...blobs.objects.keys()]
-    expect(keys).toEqual([`images/${shared.id}/${image.id}.webp`])
+    expect(keys).toHaveLength(1)
+    expect(keys[0]).toMatch(new RegExp(`^images/${shared.id}/${image.id}-[\\w-]+\\.webp$`))
     const stored = blobs.objects.get(keys[0]!)!
     expect(stored.contentType).toBe('image/webp')
     const meta = await sharp(stored.body).metadata()
@@ -256,7 +257,7 @@ describe('images', () => {
     expect(meta.exif).toBeUndefined()
     expect(stored.body.includes('FUJIFILM')).toBe(false)
     const got = (await (await call('GET', `/v1/recipes/${shared.id}`)).json()) as SharedRecipe
-    expect(got.images[0]?.url).toBe(`https://img.test/images/${shared.id}/${image.id}.webp`)
+    expect(got.images[0]?.url).toBe(`https://img.test/${keys[0]}`)
   })
 
   it('refuses a token from another recipe, bytes that are not an image, and too many images', async () => {
@@ -546,6 +547,10 @@ describe('recovery', () => {
     expect(((await again.json()) as SharedImage).id).toBe(first.id)
     const got = (await (await call('GET', `/v1/recipes/${shared.id}`)).json()) as SharedRecipe
     expect(got.images).toHaveLength(1)
+    // The losing attempt's public copy is gone too, and nothing is left queued.
+    expect([...blobs.objects.keys()].filter((k) => k.startsWith('images/'))).toEqual([
+      first.url.slice(first.url.indexOf('images/')),
+    ])
     expect(await store.dueDeletions(10)).toEqual([])
   })
 
