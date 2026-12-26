@@ -18,7 +18,7 @@
 static const char *TAG = "ble";
 
 #define DEVICE_NAME "Fuji Remote"
-#define LINE_MAX (16 * 1024)
+#define RX_LINE_MAX (16 * 1024)
 
 // f0f1e000-5c1d-4d8e-9a3b-1f2e3d4c5b6a, little-endian.
 #define UUID_BYTES(b12) 0x6a, 0x5b, 0x4c, 0x3d, 0x2e, 0x1f, 0x3b, 0x9a, 0x8e, 0x4d, 0x1d, 0x5c, b12, 0xe0, 0xf1, 0xf0
@@ -58,11 +58,11 @@ static void rx_bytes(const uint8_t *data, size_t n)
                     if (xQueueSend(s_lines, &line, 0) != pdTRUE) free(line);
                 }
             } else if (s_rx_overflow) {
-                ESP_LOGW(TAG, "dropped a line longer than %d bytes", LINE_MAX);
+                ESP_LOGW(TAG, "dropped a line longer than %d bytes", RX_LINE_MAX);
             }
             s_rx_len = 0;
             s_rx_overflow = false;
-        } else if (s_rx_len < LINE_MAX) {
+        } else if (s_rx_len < RX_LINE_MAX) {
             s_rx[s_rx_len++] = (char)data[i];
         } else {
             s_rx_overflow = true;
@@ -200,6 +200,9 @@ static int gap_event(struct ble_gap_event *ev, void *arg)
     return 0;
 }
 
+#define BLE_START_TIMEOUT_MS 5000
+static SemaphoreHandle_t s_advertising; // given each time advertising starts
+
 static void advertise(void)
 {
     // Advertising data: flags + the 128-bit service UUID (what the app filters on).
@@ -225,6 +228,7 @@ static void advertise(void)
     };
     rc = ble_gap_adv_start(s_addr_type, NULL, BLE_HS_FOREVER, &params, gap_event, NULL);
     if (rc != 0 && rc != BLE_HS_EALREADY) ESP_LOGE(TAG, "advertise: %d", rc);
+    else if (s_advertising) xSemaphoreGive(s_advertising); // ble_start waits for the first one
 }
 
 static void on_sync(void)
@@ -245,10 +249,11 @@ static void host_task(void *arg)
 
 esp_err_t ble_start(void)
 {
-    s_rx = malloc(LINE_MAX);
+    s_rx = malloc(RX_LINE_MAX);
     s_lines = xQueueCreate(4, sizeof(char *));
     s_tx_lock = xSemaphoreCreateMutex();
-    if (!s_rx || !s_lines || !s_tx_lock) return ESP_ERR_NO_MEM;
+    s_advertising = xSemaphoreCreateBinary();
+    if (!s_rx || !s_lines || !s_tx_lock || !s_advertising) return ESP_ERR_NO_MEM;
 
     esp_err_t err = nimble_port_init();
     if (err != ESP_OK) {
@@ -268,5 +273,11 @@ esp_err_t ble_start(void)
     }
     ble_svc_gap_device_name_set(DEVICE_NAME);
     nimble_port_freertos_init(host_task);
+    // Started means a phone can find the remote: wait for the host to sync and
+    // advertising to begin (normally well under a second).
+    if (xSemaphoreTake(s_advertising, pdMS_TO_TICKS(BLE_START_TIMEOUT_MS)) != pdTRUE) {
+        ESP_LOGE(TAG, "not advertising after %d ms", BLE_START_TIMEOUT_MS);
+        return ESP_ERR_TIMEOUT;
+    }
     return ESP_OK;
 }
