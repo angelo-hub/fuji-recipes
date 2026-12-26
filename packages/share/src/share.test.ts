@@ -79,9 +79,9 @@ describe('format', () => {
   })
 })
 
-describe('appImportLink', () => {
-  const textOf = (link: string) => decodeURIComponent(link.slice(link.indexOf('text=') + 5))
+const textOf = (link: string) => decodeURIComponent(link.slice(link.indexOf('text=') + 5))
 
+describe('appImportLink', () => {
   it("round-trips through the app's importer, shooting notes included", () => {
     const r = recipeSchema.parse({
       name: 'Night & <Day>',
