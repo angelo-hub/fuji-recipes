@@ -2,7 +2,7 @@ import { bytesToBase64 } from './firmware.ts'
 import type { Recipe, Slot } from './recipe.ts'
 import { parseRecipe } from './validate.ts'
 
-// The Fuji Link protocol client (docs/PROTOCOL.md): newline-delimited JSON
+// The Fuji Link protocol client (docs/protocol.md): newline-delimited JSON
 // requests with an `id`, one reply each, plus progress and unsolicited events.
 // Transport-agnostic: give it a function that sends one line and feed it every
 // line received. The native module handles BLE chunking, so lines arrive whole.
@@ -34,11 +34,11 @@ export type LinkEvent =
   | { event: 'library'; rev: number }
 
 export class LinkError extends Error {
-  constructor(
-    message: string,
-    readonly op: string,
-  ) {
+  readonly op: string
+
+  constructor(message: string, op: string) {
     super(message)
+    this.op = op
     this.name = 'LinkError'
   }
 }
@@ -66,11 +66,13 @@ const DEFAULT_TIMEOUT_MS = 8_000
 export class LinkClient {
   private nextId = 1
   private pending = new Map<number, Pending>()
+  private readonly send: (line: string) => Promise<void>
+  private readonly onEvent: (e: LinkEvent) => void
 
-  constructor(
-    private readonly send: (line: string) => Promise<void>,
-    private readonly onEvent: (e: LinkEvent) => void = () => {},
-  ) {}
+  constructor(send: (line: string) => Promise<void>, onEvent: (e: LinkEvent) => void = () => {}) {
+    this.send = send
+    this.onEvent = onEvent
+  }
 
   /** Feed one received line (without the trailing newline). Unparseable lines are ignored. */
   receive(line: string): void {
