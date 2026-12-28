@@ -53,7 +53,8 @@ bool fuji_backup_get(int slot, fuji_recipe_t *out);
 
 // Writes the slot's undo backup back, with the D-Range Priority and Smooth Skin
 // it had (a normal write sets those to off). Saves the current contents as the
-// new backup, so a second undo redoes; if the write fails, the backup is put back.
+// new backup, so a second undo redoes (also when the write fails partway: undo
+// then returns the slot to what it held before the attempt).
 // With `expect_rev` (from fuji_backup_snapshot), refuses (ESP_ERR_INVALID_STATE)
 // unless the backup is still that one, so the UI restores what the user confirmed.
 esp_err_t fuji_undo_slot(int slot, const uint32_t *expect_rev, fuji_progress_cb cb, char *err, size_t errlen);

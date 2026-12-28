@@ -12,6 +12,8 @@ export function rateLimit(opts: {
   max: number
   /** See clientAddress. */
   proxySecret?: string
+  /** Requests for which the gallery's forwarded address is trusted (its reports). */
+  forwardedFor?: (c: Context) => boolean
 }): MiddlewareHandler {
   const salt = randomBytes(16)
   const hits = new Map<string, { count: number; resetAt: number }>()
@@ -23,7 +25,7 @@ export function rateLimit(opts: {
       for (const [k, v] of hits) if (v.resetAt <= now) hits.delete(k)
       sweepAt = now + opts.windowMs
     }
-    const addr = clientAddress(c, opts.proxySecret)
+    const addr = clientAddress(c, opts.forwardedFor?.(c) ? opts.proxySecret : undefined)
     const key = createHash('sha256').update(salt).update(addr).digest('base64url').slice(0, 16)
     const entry = hits.get(key)
     if (!entry || entry.resetAt <= now) {

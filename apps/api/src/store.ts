@@ -274,6 +274,8 @@ export class RecipeStore {
         if (done.recipeId !== image.recipeId) return 'gone'
         return { image: this.toImage(done), created: false }
       }
+      // Past the cutoff the claim may already be cleaned up, so nothing is admitted.
+      if (claimUntil.getTime() <= Date.now()) return 'expired'
       // The upload already became an image that is gone now: used once.
       const [claimed] = await tx
         .select({ id: uploadClaims.id })
@@ -379,7 +381,10 @@ export class RecipeStore {
   /** Deletes upload counts from before yesterday (`today` is YYYY-MM-DD, UTC). */
   async deleteOldQuota(today: string): Promise<void> {
     await this.db.delete(quotaUsage).where(lt(quotaUsage.day, previousDay(today)))
-    await this.db.delete(uploadClaims).where(lt(uploadClaims.expiresAt, new Date()))
+    // A day past their cutoff, well after addImage stops admitting completions for them.
+    await this.db
+      .delete(uploadClaims)
+      .where(lt(uploadClaims.expiresAt, new Date(Date.now() - 24 * 60 * 60 * 1000)))
   }
 
   /** True when the review exists and belongs to the recipe. */

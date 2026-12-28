@@ -664,5 +664,14 @@ describe('recovery', () => {
     // Without the secret the header is ignored: these share one bucket.
     expect((await report({ 'x-client-address': '3.3.3.3' })).status).toBe(202)
     expect((await report({ 'x-client-address': '4.4.4.4' })).status).toBe(429)
+    // Other writes never take the forwarded address, even with the secret, and
+    // share the connection's budget with its reports.
+    const publishAs = (headers: Record<string, string>) =>
+      limited.request('/v1/recipes', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-device-key': device(), ...headers },
+        body: JSON.stringify({ settings: fuji(recipe), title: 'x' }),
+      })
+    expect((await publishAs({ ...site, 'x-client-address': '5.5.5.5' })).status).toBe(429)
   })
 })

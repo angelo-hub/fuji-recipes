@@ -105,11 +105,15 @@ function invalid(c: Context, error: z.ZodError) {
 export function createApp(deps: AppDeps) {
   const { store, blobs } = deps
   const app = new Hono()
-  const writeLimit = deps.writeLimit ?? { windowMs: 60 * 60 * 1000, max: 60 }
-  const writes = rateLimit(writeLimit)
-  // Only the report route, which the gallery calls for its visitors, trusts the
-  // gallery's forwarded address; every other write counts the connection.
-  const forwardedWrites = rateLimit({ ...writeLimit, proxySecret: deps.proxySecret })
+  // One budget for every write. Only reports, the one write the gallery makes
+  // for its visitors, are counted against the gallery's forwarded address;
+  // every other write counts the connection, whoever holds the secret.
+  const writes = rateLimit({
+    ...(deps.writeLimit ?? { windowMs: 60 * 60 * 1000, max: 60 }),
+    proxySecret: deps.proxySecret,
+    forwardedFor: (c) =>
+      c.req.method === 'POST' && /^\/v1\/recipes\/[^/]+\/report$/.test(c.req.path),
+  })
 
   app.use(secureHeaders())
   app.use(
@@ -198,7 +202,7 @@ export function createApp(deps: AppDeps) {
     return c.body(null, 204)
   })
 
-  app.post('/v1/recipes/:id/report', forwardedWrites, async (c) => {
+  app.post('/v1/recipes/:id/report', writes, async (c) => {
     const id = c.req.param('id')
     const req = await readJson(c, reportSchema)
     if (!req.success) return invalid(c, req.error)
