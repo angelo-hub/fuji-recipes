@@ -105,10 +105,11 @@ function invalid(c: Context, error: z.ZodError) {
 export function createApp(deps: AppDeps) {
   const { store, blobs } = deps
   const app = new Hono()
-  const writes = rateLimit({
-    ...(deps.writeLimit ?? { windowMs: 60 * 60 * 1000, max: 60 }),
-    proxySecret: deps.proxySecret,
-  })
+  const writeLimit = deps.writeLimit ?? { windowMs: 60 * 60 * 1000, max: 60 }
+  const writes = rateLimit(writeLimit)
+  // Only the report route, which the gallery calls for its visitors, trusts the
+  // gallery's forwarded address; every other write counts the connection.
+  const forwardedWrites = rateLimit({ ...writeLimit, proxySecret: deps.proxySecret })
 
   app.use(secureHeaders())
   app.use(
@@ -197,7 +198,7 @@ export function createApp(deps: AppDeps) {
     return c.body(null, 204)
   })
 
-  app.post('/v1/recipes/:id/report', writes, async (c) => {
+  app.post('/v1/recipes/:id/report', forwardedWrites, async (c) => {
     const id = c.req.param('id')
     const req = await readJson(c, reportSchema)
     if (!req.success) return invalid(c, req.error)
@@ -351,6 +352,8 @@ export function createApp(deps: AppDeps) {
         subjects: [...new Set(req.data.subjects ?? [])],
       },
       LIMITS.imagesPerRecipe,
+      // Past the token's expiry by the grace a slow completion may take.
+      new Date(claims.exp * 1000 + FINALIZE_GRACE_MS),
     )
     if (typeof added === 'string' || !added.created) {
       await deleteNow(store, blobs, [key])

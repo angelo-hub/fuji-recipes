@@ -31,6 +31,7 @@ import {
   images,
   libraryAdds,
   pendingDeletions,
+  uploadClaims,
   quotaUsage,
   recipes,
   reports,
@@ -261,6 +262,8 @@ export class RecipeStore {
   async addImage(
     image: Omit<ImageRow, 'createdAt' | 'position'>,
     limit: number,
+    /** Until when the upload's token works; its claim is kept that long. */
+    claimUntil: Date,
   ): Promise<{ image: SharedImage; created: boolean } | 'gone' | 'full' | 'expired'> {
     return this.db.transaction(async (tx) => {
       if (!(await lockRecipe(tx, image.recipeId))) return 'gone'
@@ -271,6 +274,12 @@ export class RecipeStore {
         if (done.recipeId !== image.recipeId) return 'gone'
         return { image: this.toImage(done), created: false }
       }
+      // The upload already became an image that is gone now: used once.
+      const [claimed] = await tx
+        .select({ id: uploadClaims.id })
+        .from(uploadClaims)
+        .where(eq(uploadClaims.id, image.id))
+      if (claimed) return 'expired'
       // Locks the reservation too: a sweep holding it (sweepDeletions) is
       // removing the object, and once it commits the row is gone.
       const [reserved] = await tx
@@ -292,6 +301,7 @@ export class RecipeStore {
         })
         .returning()
       await tx.delete(pendingDeletions).where(eq(pendingDeletions.key, image.key))
+      await tx.insert(uploadClaims).values({ id: image.id, expiresAt: claimUntil })
       await tx.update(recipes).set({ updatedAt: new Date() }).where(eq(recipes.id, image.recipeId))
       return { image: this.toImage(row!), created: true }
     })
@@ -369,6 +379,7 @@ export class RecipeStore {
   /** Deletes upload counts from before yesterday (`today` is YYYY-MM-DD, UTC). */
   async deleteOldQuota(today: string): Promise<void> {
     await this.db.delete(quotaUsage).where(lt(quotaUsage.day, previousDay(today)))
+    await this.db.delete(uploadClaims).where(lt(uploadClaims.expiresAt, new Date()))
   }
 
   /** True when the review exists and belongs to the recipe. */

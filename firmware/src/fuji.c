@@ -265,6 +265,10 @@ static const extras_t WRITE_EXTRAS = {.dr_priority = 0, .smooth_skin = 1};
 static void backup_key(int slot, char *k) { snprintf(k, 8, "bak_c%d", slot); }
 static void extras_key(int slot, char *k) { snprintf(k, 12, "bakx_c%d", slot); }
 
+// Bumped whenever a slot's backup is replaced, so the buttons' undo can tell
+// that the backup it showed (recipe and extras) is still the one stored.
+static uint32_t s_backup_rev[4];
+
 static esp_err_t backup_save(int slot, const fuji_recipe_t *r, const extras_t *x)
 {
     nvs_handle_t h;
@@ -277,7 +281,17 @@ static esp_err_t backup_save(int slot, const fuji_recipe_t *r, const extras_t *x
     if (e == ESP_OK) e = nvs_set_blob(h, kx, x, sizeof(*x));
     if (e == ESP_OK) e = nvs_commit(h);
     nvs_close(h);
+    if (slot >= 1 && slot <= 3) s_backup_rev[slot]++; // even on failure: the blobs may be half replaced
     return e;
+}
+
+bool fuji_backup_snapshot(int slot, fuji_recipe_t *out, uint32_t *rev)
+{
+    cam_lock();
+    bool ok = slot >= 1 && slot <= 3 && fuji_backup_get(slot, out);
+    if (ok) *rev = s_backup_rev[slot];
+    cam_unlock();
+    return ok;
 }
 
 // The extras saved with a slot's backup. A backup from before they were saved
@@ -338,7 +352,7 @@ esp_err_t fuji_write_slot(int slot, const fuji_recipe_t *r, fuji_progress_cb cb,
     return e;
 }
 
-esp_err_t fuji_undo_slot(int slot, const fuji_recipe_t *expect, fuji_progress_cb cb, char *err, size_t errlen)
+esp_err_t fuji_undo_slot(int slot, const uint32_t *expect_rev, fuji_progress_cb cb, char *err, size_t errlen)
 {
     fuji_recipe_t backup;
     extras_t x;
@@ -346,7 +360,7 @@ esp_err_t fuji_undo_slot(int slot, const fuji_recipe_t *expect, fuji_progress_cb
     esp_err_t e = ESP_ERR_NOT_FOUND;
     if (!fuji_backup_get(slot, &backup)) {
         snprintf(err, errlen, "Nothing to undo");
-    } else if (expect && memcmp(expect, &backup, sizeof(backup)) != 0) {
+    } else if (expect_rev && (slot < 1 || slot > 3 || *expect_rev != s_backup_rev[slot])) {
         // Another write replaced the backup after the user picked it.
         snprintf(err, errlen, "Backup changed");
         e = ESP_ERR_INVALID_STATE;
@@ -354,8 +368,15 @@ esp_err_t fuji_undo_slot(int slot, const fuji_recipe_t *expect, fuji_progress_cb
         // Read before the write: it saves the slot as it is now over the backup.
         snprintf(err, errlen, "Backup read: %s", esp_err_to_name(e));
     } else {
+        uint32_t rev = s_backup_rev[slot];
         e = write_slot(slot, &backup, &x, cb, err, errlen);
         s_writes++;
+        // write_slot saves the slot over the backup before touching the camera.
+        // If it then failed, put the undo target back so the undo can be retried.
+        if (e != ESP_OK && s_backup_rev[slot] != rev) {
+            if (backup_save(slot, &backup, &x) == ESP_OK) s_backup_rev[slot] = rev;
+            else snprintf(err, errlen, "Undo failed; backup lost");
+        }
     }
     cam_unlock();
     return e;
