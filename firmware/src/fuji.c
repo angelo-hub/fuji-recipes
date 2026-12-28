@@ -280,6 +280,13 @@ static esp_err_t backup_save(int slot, const fuji_recipe_t *r, const extras_t *x
     e = nvs_set_blob(h, k, r, sizeof(*r));
     if (e == ESP_OK) e = nvs_set_blob(h, kx, x, sizeof(*x));
     if (e == ESP_OK) e = nvs_commit(h);
+    if (e != ESP_OK) {
+        // Never leave a recipe from one write with extras from another: no
+        // backup ("Nothing to undo") is better than a mixed one.
+        nvs_erase_key(h, k);
+        nvs_erase_key(h, kx);
+        nvs_commit(h);
+    }
     nvs_close(h);
     if (slot >= 1 && slot <= 7) s_backup_rev[slot]++; // even on failure: the blobs may be half replaced
     return e;
