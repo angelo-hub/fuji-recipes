@@ -30,6 +30,7 @@ static int s_cursor, s_top;       // list cursor + scroll
 static int s_detail_top;
 static source_t s_src;
 static fuji_recipe_t s_sel;       // recipe being viewed / written
+static uint32_t s_sel_rev;        // with SRC_BACKUP: the backup revision shown
 static char s_result[3][OLED_COLS + 1];
 
 static fuji_recipe_t s_cam[NUM_SLOTS];
@@ -230,7 +231,7 @@ static void do_write(void)
     }
     char err[48] = "";
     // An undo restores the backup with the settings a normal write overrides.
-    esp_err_t e = s_src == SRC_BACKUP ? fuji_undo_slot(s_slot, &s_sel, progress, err, sizeof(err))
+    esp_err_t e = s_src == SRC_BACKUP ? fuji_undo_slot(s_slot, &s_sel_rev, progress, err, sizeof(err))
                                       : fuji_write_slot(s_slot, &s_sel, progress, err, sizeof(err));
     if (e == ESP_OK) {
         snprintf(s_result[0], sizeof(s_result[0]), "C%d written", s_slot);
@@ -295,7 +296,7 @@ static void on_button(btn_event_t ev)
                 s_sel = s_cam[s_slot - 1];
             } else {
                 s_src = SRC_BACKUP;
-                fuji_backup_get(s_slot, &s_sel);
+                if (!fuji_backup_snapshot(s_slot, &s_sel, &s_sel_rev)) break; // nothing to undo any more
             }
             s_detail_top = 0;
             s_screen = S_DETAIL;

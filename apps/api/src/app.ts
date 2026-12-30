@@ -105,9 +105,14 @@ function invalid(c: Context, error: z.ZodError) {
 export function createApp(deps: AppDeps) {
   const { store, blobs } = deps
   const app = new Hono()
+  // One budget for every write. Only reports, the one write the gallery makes
+  // for its visitors, are counted against the gallery's forwarded address;
+  // every other write counts the connection, whoever holds the secret.
   const writes = rateLimit({
     ...(deps.writeLimit ?? { windowMs: 60 * 60 * 1000, max: 60 }),
     proxySecret: deps.proxySecret,
+    forwardedFor: (c) =>
+      c.req.method === 'POST' && /^\/v1\/recipes\/[^/]+\/report$/.test(c.req.path),
   })
 
   app.use(secureHeaders())
@@ -351,6 +356,8 @@ export function createApp(deps: AppDeps) {
         subjects: [...new Set(req.data.subjects ?? [])],
       },
       LIMITS.imagesPerRecipe,
+      // Past the token's expiry by the grace a slow completion may take.
+      new Date(claims.exp * 1000 + FINALIZE_GRACE_MS),
     )
     if (typeof added === 'string' || !added.created) {
       await deleteNow(store, blobs, [key])

@@ -554,6 +554,35 @@ describe('recovery', () => {
     expect(await store.dueDeletions(10)).toEqual([])
   })
 
+  it('uses an upload once, so a deleted photo cannot come back', async () => {
+    const { recipe: shared, manageToken } = await publish()
+    const body = await photo()
+    const res = await call(
+      'POST',
+      `/v1/recipes/${shared.id}/images`,
+      { contentType: 'image/jpeg', size: body.length },
+      manageToken,
+    )
+    const { url, token } = (await res.json()) as ImageUploadResponse
+    blobs.upload(url, body, 'image/jpeg')
+    const complete = () =>
+      call('POST', `/v1/recipes/${shared.id}/images/complete`, { token }, manageToken)
+    const image = (await (await complete()).json()) as SharedImage
+    const del = await call(
+      'DELETE',
+      `/v1/recipes/${shared.id}/images/${image.id}`,
+      undefined,
+      manageToken,
+    )
+    expect(del.status).toBe(204)
+    // A late duplicate that still has the staged bytes.
+    blobs.upload(url, body, 'image/jpeg')
+    expect((await complete()).status).toBe(409)
+    const got = (await (await call('GET', `/v1/recipes/${shared.id}`)).json()) as SharedRecipe
+    expect(got.images).toHaveLength(0)
+    expect([...blobs.objects.keys()].filter((k) => k.startsWith('images/'))).toEqual([])
+  })
+
   it('refuses a completion whose reservation lapsed, and the janitor spares images in use', async () => {
     const { recipe: shared, manageToken } = await publish()
     const key = `images/${shared.id}/late.webp`
@@ -567,7 +596,7 @@ describe('recovery', () => {
       caption: null,
       subjects: [],
     }
-    expect(await store.addImage(late, 6)).toBe('expired')
+    expect(await store.addImage(late, 6, new Date(Date.now() + 60_000))).toBe('expired')
     // A key an image row still uses is dropped from the queue, not deleted.
     await upload(shared.id, manageToken, await photo())
     const [used] = [...blobs.objects.keys()].filter((k) => k.startsWith('images/'))
@@ -635,5 +664,14 @@ describe('recovery', () => {
     // Without the secret the header is ignored: these share one bucket.
     expect((await report({ 'x-client-address': '3.3.3.3' })).status).toBe(202)
     expect((await report({ 'x-client-address': '4.4.4.4' })).status).toBe(429)
+    // Other writes never take the forwarded address, even with the secret, and
+    // share the connection's budget with its reports.
+    const publishAs = (headers: Record<string, string>) =>
+      limited.request('/v1/recipes', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-device-key': device(), ...headers },
+        body: JSON.stringify({ settings: fuji(recipe), title: 'x' }),
+      })
+    expect((await publishAs({ ...site, 'x-client-address': '5.5.5.5' })).status).toBe(429)
   })
 })

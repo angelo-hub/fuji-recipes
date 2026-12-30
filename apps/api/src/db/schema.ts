@@ -130,6 +130,16 @@ export const pendingDeletions = pgTable('pending_deletions', {
   notBefore: timestamp('not_before', { withTimezone: true }).notNull(),
 })
 
+/**
+ * Uploads that became an image, kept until their token can no longer be used,
+ * so an upload is used once: a late duplicate completion can't bring back an
+ * image that was deleted meanwhile. Nothing here identifies anyone.
+ */
+export const uploadClaims = pgTable('upload_claims', {
+  id: text('id').primaryKey(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+})
+
 /** Reports from the site's "report" link. Nothing about the reporter is kept. */
 export const reports = pgTable('reports', {
   id: text('id').primaryKey(),
