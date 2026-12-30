@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/angelo-hub/fuji-recipes/compare/v0.3.0...v0.3.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* address CodeRabbit review on the monorepo PR ([d2d9a67](https://github.com/angelo-hub/fuji-recipes/commit/d2d9a678f0af89e5391f2a9bec89a11f052e377f))
+
 ## [0.3.0](https://github.com/angelo-hub/fuji-recipe-sync/compare/v0.2.0...v0.3.0) (2026-12-25)
 
 
