@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include "esp_rom_crc.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -255,12 +256,19 @@ esp_err_t fuji_read_slot(int slot, fuji_recipe_t *r, char *err, size_t errlen)
 
 // Properties every write sets to fixed values but fuji_recipe_t does not hold.
 // Kept under their own key so backups saved before they existed still load.
+// `recipe_crc` ties them to the recipe blob they were saved with: the two keys
+// can't be written atomically, so a storage error between them is caught when
+// the pair is read back, rather than undo applying one save's recipe with
+// another's extras.
 typedef struct {
     uint16_t dr_priority;
     uint16_t smooth_skin;
+    uint32_t recipe_crc;
 } extras_t;
 
 static const extras_t WRITE_EXTRAS = {.dr_priority = 0, .smooth_skin = 1};
+
+static uint32_t recipe_crc(const fuji_recipe_t *r) { return esp_rom_crc32_le(0, (const uint8_t *)r, sizeof(*r)); }
 
 static void backup_key(int slot, char *k) { snprintf(k, 8, "bak_c%d", slot); }
 static void extras_key(int slot, char *k) { snprintf(k, 12, "bakx_c%d", slot); }
@@ -277,20 +285,15 @@ static esp_err_t backup_save(int slot, const fuji_recipe_t *r, const extras_t *x
     char k[8], kx[12];
     backup_key(slot, k);
     extras_key(slot, kx);
-    // Each nvs_set_blob replaces its key whole or not at all. If the recipe
-    // fails, the previous backup is untouched and stays. If the recipe went in
-    // but its extras didn't, the pair would be mixed: no backup ("Nothing to
-    // undo") is better than that, and the previous one is already gone.
-    e = nvs_set_blob(h, k, r, sizeof(*r));
-    if (e == ESP_OK) {
-        e = nvs_set_blob(h, kx, x, sizeof(*x));
-        if (e == ESP_OK) e = nvs_commit(h);
-        if (e != ESP_OK) {
-            nvs_erase_key(h, k);
-            nvs_erase_key(h, kx);
-            nvs_commit(h);
-        }
-    }
+    // Extras first, stamped with the new recipe's checksum, then the recipe. If
+    // anything fails partway, whatever is left either still pairs up (nothing
+    // was replaced) or fails the checksum when read, so undo refuses instead of
+    // writing a mix. Nothing is erased, so an untouched previous backup stays.
+    extras_t stamped = *x;
+    stamped.recipe_crc = recipe_crc(r);
+    e = nvs_set_blob(h, kx, &stamped, sizeof(stamped));
+    if (e == ESP_OK) e = nvs_set_blob(h, k, r, sizeof(*r));
+    if (e == ESP_OK) e = nvs_commit(h);
     nvs_close(h);
     if (slot >= 1 && slot <= 7) s_backup_rev[slot]++; // even on failure: the blobs may be half replaced
     return e;
@@ -305,10 +308,10 @@ bool fuji_backup_snapshot(int slot, fuji_recipe_t *out, uint32_t *rev)
     return ok;
 }
 
-// The extras saved with a slot's backup. A backup from before they were saved
-// has none: then what a write sets. Any other failure is an error, so an undo
-// never restores guessed values.
-static esp_err_t backup_extras(int slot, extras_t *out)
+// The extras saved with a slot's `backup`. A backup from before they were saved
+// has none: then what a write sets. Any other failure, or extras saved with a
+// different recipe, is an error, so an undo never restores guessed values.
+static esp_err_t backup_extras(int slot, const fuji_recipe_t *backup, extras_t *out)
 {
     nvs_handle_t h;
     esp_err_t e = nvs_open("fuji", NVS_READONLY, &h);
@@ -325,6 +328,7 @@ static esp_err_t backup_extras(int slot, extras_t *out)
     }
     if (e != ESP_OK) return e;
     if (n != sizeof(x)) return ESP_ERR_INVALID_SIZE;
+    if (x.recipe_crc != recipe_crc(backup)) return ESP_ERR_INVALID_CRC;
     *out = x;
     return ESP_OK;
 }
@@ -375,7 +379,7 @@ esp_err_t fuji_undo_slot(int slot, const uint32_t *expect_rev, fuji_progress_cb 
         // Another write replaced the backup after the user picked it.
         snprintf(err, errlen, "Backup changed");
         e = ESP_ERR_INVALID_STATE;
-    } else if ((e = backup_extras(slot, &x)) != ESP_OK) {
+    } else if ((e = backup_extras(slot, &backup, &x)) != ESP_OK) {
         // Read before the write: it saves the slot as it is now over the backup.
         snprintf(err, errlen, "Backup read: %s", esp_err_to_name(e));
     } else {
