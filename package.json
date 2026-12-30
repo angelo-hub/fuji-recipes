@@ -1,6 +1,6 @@
 {
   "name": "fuji-recipes",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "Fuji Recipes monorepo: the companion app and its native modules, the ESP32-S3 remote firmware and enclosure, the docs site, and the opt-in recipe sharing site and API",
   "license": "MIT",
